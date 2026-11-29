@@ -859,6 +859,7 @@ export default function App() {
             <div className="leader-row leader-head"><span>PLAYER</span><span>W</span><span>D</span><span>L</span><span>WIN %</span></div>
             {leaderboard.map((entry, index) => <div className="leader-row" key={entry.memberId}><span><b>{String(index + 1).padStart(2, '0')}</b>{memberLabel(entry)}</span><strong>{entry.wins}</strong><span>{entry.draws || 0}</span><span>{entry.losses}</span><span>{entry.winRate}%</span></div>)}
           </div>}
+          {guestLeaderboard.length > 0 && <div className="guest-leaderboard"><span className="field-label">GUEST RECORDS · SEPARATE FROM MEMBERS</span>{guestLeaderboard.map((entry) => <div className="role-row" key={entry.memberId}><span>{entry.name}<small>GUEST</small></span><strong>{entry.wins}W · {entry.draws || 0}D · {entry.losses}L</strong></div>)}</div>}
         </section>
         <section className="community-panel">
           <div className="panel-heading"><div><span className="section-kicker">ROSTER</span><h2>Players</h2></div><span className="count">{members.length} MEMBERS</span></div>
