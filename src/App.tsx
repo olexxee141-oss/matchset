@@ -8,14 +8,14 @@ import { ActionButton, SectionTabs, StatusMessage } from './components/ui';
 import { LiveMatchCard } from './components/LiveMatchCard';
 
 type SetGroup = { id: number; players: string[] };
-type Session = { id: string; name: string; players: string[]; playersPerSet: number; sets: SetGroup[]; createdAt: string; updatedAt: string };
+type Session = { id: string; name: string; players: string[]; playersPerSet: number; sets: SetGroup[]; createdAt: string; updatedAt: string; matchdayTeams?: Team[] | null; rotationState?: RotationState | null };
 type Member = { id: string; name: string; memberCode: string; joined_at?: string; role?: 'MEMBER' | 'ADMIN' };
 type TournamentTeam = { id: string; name: string; members: Array<{ id: string; name: string; memberCode?: string }> };
 type TournamentGroup = { id: string; name: string; teams: TournamentTeam[] };
 type Tournament = { id: string; name: string; createdAt: string; groups: TournamentGroup[] };
 type DraftTournamentTeam = { name: string; memberIds: string[] };
 type DraftTournamentGroup = { name: string; teams: DraftTournamentTeam[] };
-type Team = { id: number; players: Array<{ id: string; name: string; memberCode?: string; participantType?: 'MEMBER' | 'GUEST' }> };
+type Team = { id: number; players: Array<{ id: string; name: string; memberCode?: string; participantType?: 'MEMBER' | 'GUEST' | 'SESSION_PLAYER' }> };
 type CommunityGuest = { id: string; name: string; created_at?: string };
 type RotationGoal = { teamId: number; scorerId: string; scorerName: string; assisterId: string | null; assisterName: string | null; scoredAt: string };
 type RotationGame = { number: number; teamAId: number; teamBId: number; outcome: 'TEAM_A_WIN' | 'TEAM_B_WIN' | 'DRAW'; winnerTeamId: number | null; playedAt: string; goals?: RotationGoal[]; score?: [number, number] };
@@ -33,6 +33,7 @@ function memberLabel(member: { name: string; memberCode?: string }) {
 export default function App() {
   const [page, setPageState] = useState<AppPage>(() => resolveAppRoute(window.location.pathname).page);
   const [session, setSession] = useState<Session | null>(null);
+  const [standaloneMatch, setStandaloneMatch] = useState<CommunityMatch | null>(null);
   const [name, setName] = useState('');
   const [playerNames, setPlayerNames] = useState<string[]>(['', '']);
   const [playersPerSet, setPlayersPerSet] = useState(4);
@@ -118,6 +119,17 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    if (!session || !standaloneMatch?.rotationState) return;
+    const rotation = standaloneMatch.rotationState;
+    if (rotation.status !== 'ACTIVE' || rotation.timerPausedAt || !rotation.timerStartedAt) return;
+    const resultToken = localStorage.getItem(`matchset-result:${session.id}`) || '';
+    if (!resultToken) return;
+    const remaining = Math.max(0, (rotation.durationSeconds ?? 600) * 1000 - (clockNow - new Date(rotation.timerStartedAt).getTime()));
+    const key = `session:${session.id}:${rotation.games.length}`;
+    if (remaining === 0 && !timerSyncing[key]) void controlStandaloneTimer(standaloneMatch, 'TICK', key);
+  }, [clockNow, session, standaloneMatch, timerSyncing]);
+
+  useEffect(() => {
     if (!community || !isOwner) return;
     for (const match of matches) {
       const rotation = match.rotationState;
@@ -149,6 +161,11 @@ export default function App() {
     try {
       const result = await api<{ session: Session }>(`/api/sessions/${encodeURIComponent(slug)}`);
       setSession(result.session);
+      setStandaloneMatch(result.session.matchdayTeams && result.session.rotationState ? {
+        id: result.session.id, title: result.session.name, teams: result.session.matchdayTeams,
+        winningTeamId: null, rotationState: result.session.rotationState,
+        createdAt: result.session.createdAt, completedAt: null,
+      } : null);
       const token = localStorage.getItem(`matchset-owner:${slug}`) || '';
       setEditToken(token);
       setName(result.session.name);
@@ -260,7 +277,7 @@ export default function App() {
 
   function startCreate() {
     window.history.pushState({}, '', '/');
-    setSession(null); setEditToken(''); setName(''); setPlayerNames(['', '']); setPlayersPerSet(4);
+    setSession(null); setStandaloneMatch(null); setEditToken(''); setName(''); setPlayerNames(['', '']); setPlayersPerSet(4);
     setError(''); setNotice(''); setEditing(false); setPage('create');
   }
 
@@ -280,6 +297,85 @@ export default function App() {
         setPage('view'); setNotice('Your sets are ready. Share the link with everyone.');
       }
     } catch (e) { setError(e instanceof Error ? e.message : 'Could not save this set.'); }
+    finally { setLoading(false); }
+  }
+
+  async function startStandaloneMatchday() {
+    if (!session || !editToken) return;
+    setError(''); setLoading(true);
+    try {
+      const result = await api<{ match: CommunityMatch; resultToken: string }>(`/api/sessions/${session.id}/matchday`, {
+        method: 'POST',
+        body: JSON.stringify({ editToken, goalsToWin, durationMinutes }),
+      });
+      localStorage.setItem(`matchset-result:${session.id}`, result.resultToken);
+      setStandaloneMatch(result.match);
+      await loadSession(session.id, false);
+      setNotice('Matchday started. The original arrangement is now locked.');
+    } catch (e) { setError(e instanceof Error ? e.message : 'Could not start this matchday.'); }
+    finally { setLoading(false); }
+  }
+
+  async function recordStandaloneGoal(match: CommunityMatch, teamId: number) {
+    const selection = goalSelections[match.id];
+    if (!session || !selection?.scorerId) { setError('Select the player who scored the goal.'); return; }
+    const resultToken = localStorage.getItem(`matchset-result:${session.id}`) || '';
+    if (!resultToken) { setError('Only the arrangement creator can record goals.'); return; }
+    setError(''); setLoading(true);
+    try {
+      await api(`/api/sessions/${session.id}/matchday/goal`, {
+        method: 'POST', body: JSON.stringify({ resultToken, teamId, scorerId: selection.scorerId, assisterId: selection.assisterId || null }),
+      });
+      await loadSession(session.id, false);
+      setNotice('Goal recorded.');
+    } catch (e) { setError(e instanceof Error ? e.message : 'Could not record this goal.'); }
+    finally { setLoading(false); }
+  }
+
+  async function controlStandaloneTimer(match: CommunityMatch, action: 'PAUSE' | 'RESUME' | 'TICK', key = match.id) {
+    if (!session) return;
+    const resultToken = localStorage.getItem(`matchset-result:${session.id}`) || '';
+    if (!resultToken) return;
+    setTimerSyncing((current) => ({ ...current, [key]: true }));
+    try {
+      await api(`/api/sessions/${session.id}/matchday/timer`, {
+        method: 'POST', body: JSON.stringify({ resultToken, action }),
+      });
+      await loadSession(session.id, false);
+    } catch (e) {
+      if (action !== 'TICK') setError(e instanceof Error ? e.message : 'Could not update the match timer.');
+    } finally {
+      setTimerSyncing((current) => { const next = { ...current }; delete next[key]; return next; });
+    }
+  }
+
+  async function recordStandaloneOutcome(match: CommunityMatch, outcome: 'TEAM_A_WIN' | 'TEAM_B_WIN' | 'DRAW') {
+    if (!session) return;
+    const resultToken = localStorage.getItem(`matchset-result:${session.id}`) || '';
+    if (!resultToken) { setError('Only the arrangement creator can record results.'); return; }
+    setError(''); setLoading(true);
+    try {
+      await api(`/api/sessions/${session.id}/matchday/result`, {
+        method: 'POST', body: JSON.stringify({ resultToken, outcome }),
+      });
+      await loadSession(session.id, false);
+      setNotice('Draw recorded. Both teams rotated out.');
+    } catch (e) { setError(e instanceof Error ? e.message : 'Could not record this result.'); }
+    finally { setLoading(false); }
+  }
+
+  async function undoStandaloneOutcome(match: CommunityMatch) {
+    if (!session) return;
+    const resultToken = localStorage.getItem(`matchset-result:${session.id}`) || '';
+    if (!resultToken) { setError('Only the arrangement creator can undo results.'); return; }
+    setError(''); setLoading(true);
+    try {
+      await api(`/api/sessions/${session.id}/matchday/undo`, {
+        method: 'POST', body: JSON.stringify({ resultToken }),
+      });
+      await loadSession(session.id, false);
+      setNotice('The latest result was undone and the previous lineup restored.');
+    } catch (e) { setError(e instanceof Error ? e.message : 'Could not undo the latest result.'); }
     finally { setLoading(false); }
   }
 
@@ -963,7 +1059,17 @@ export default function App() {
       <button className="back" onClick={openHome}>← Home</button>
       <div className="view-heading"><div><div className="section-kicker">SHARED ARRANGEMENT</div><h1 className="page-title">{session.name}</h1><p className="subcopy">{session.players.length} players <span>·</span> {session.sets.length} sets <span>·</span> {session.playersPerSet} per set max</p></div><div className="view-toolbar"><button className="share-btn" onClick={() => copyText(window.location.href, 'Link copied.')}>↗ Share link</button><button className="share-btn" onClick={() => copyText([session.name, ...session.sets.flatMap((group) => [`SET ${group.id}`, ...group.players])].join('\n'), 'All sets copied.')}>▤ Copy all sets</button><button className="share-btn print-btn" onClick={() => window.print()}>⎙ Print</button></div></div>
       <div className="sets-grid">{session.sets.map((group) => <article className="set-card" key={group.id}><div className="set-card-head"><span>SET {String(group.id).padStart(2, '0')}</span><span>{group.players.length} PLAYERS</span></div><ol>{group.players.map((player, index) => <li key={`${player}-${index}`}><span className="player-number">{String(index + 1).padStart(2, '0')}</span>{player}</li>)}</ol></article>)}</div>
-      <div className="view-actions"><span className="muted">EVERY PLAYER ACCOUNTED FOR · BALANCED GROUPS</span>{Boolean(editToken) && <button className="edit-btn" onClick={() => { setEditing(true); setError(''); setNotice(''); setPage('create'); }}>Edit arrangement</button>}</div>
+      <div className="view-actions"><span className="muted">EVERY PLAYER ACCOUNTED FOR · BALANCED GROUPS</span>{Boolean(editToken) && !standaloneMatch && <button className="edit-btn" onClick={() => { setEditing(true); setError(''); setNotice(''); setPage('create'); }}>Edit arrangement</button>}</div>
+      {!standaloneMatch && Boolean(editToken) && <div className="community-panel standalone-matchday-setup">
+        <div className="panel-heading"><div><span className="section-kicker">MATCHDAY</span><h2>Start the games</h2></div></div>
+        <div className="form-bottom"><label className="size-label">GOALS TO WIN<select value={goalsToWin} onChange={(e) => setGoalsToWin(Number(e.target.value))}>{[1, 2, 3, 4, 5].map((n) => <option key={n} value={n}>{n} goal{n === 1 ? '' : 's'}</option>)}</select></label><label className="size-label">TIME PER GAME<select value={durationMinutes} onChange={(e) => setDurationMinutes(Number(e.target.value))}>{[5, 10, 15, 20, 25, 30, 45, 60].map((n) => <option key={n} value={n}>{n} minutes</option>)}</select></label></div>
+        <p className="hint">Winner stays. The losing team goes to the back of the queue. A draw sends both active teams to the back. Starting locks this arrangement so player and result history cannot be rewritten.</p>
+        <button className="primary-btn submit-button" disabled={loading || session.sets.length < 2} onClick={() => void startStandaloneMatchday()}>{loading ? 'Starting…' : 'Start matchday'} <span>↗</span></button>
+      </div>}
+      {standaloneMatch && <div className="community-panel standalone-live-match">
+        <div className="panel-heading"><div><span className="section-kicker">LIVE MATCHDAY</span><h2>Winner stays</h2></div></div>
+        <LiveMatchCard match={standaloneMatch} isOwner={Boolean(localStorage.getItem(`matchset-result:${session.id}`))} loading={loading} clockNow={clockNow} goalSelections={goalSelections} setGoalSelections={setGoalSelections} onRecordGoal={recordStandaloneGoal} onControlTimer={controlStandaloneTimer} onRecordOutcome={recordStandaloneOutcome} onUndo={undoStandaloneOutcome} />
+      </div>}
     </section>}
 
     {loading && page === 'view' && !session && <p className="muted">Loading set…</p>}
