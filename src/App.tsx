@@ -15,14 +15,15 @@ type TournamentGroup = { id: string; name: string; teams: TournamentTeam[] };
 type Tournament = { id: string; name: string; createdAt: string; groups: TournamentGroup[] };
 type DraftTournamentTeam = { name: string; memberIds: string[] };
 type DraftTournamentGroup = { name: string; teams: DraftTournamentTeam[] };
-type Team = { id: number; players: Array<{ id: string; name: string; memberCode?: string }> };
+type Team = { id: number; players: Array<{ id: string; name: string; memberCode?: string; participantType?: 'MEMBER' | 'GUEST' }> };
+type CommunityGuest = { id: string; name: string; created_at?: string };
 type RotationGoal = { teamId: number; scorerId: string; scorerName: string; assisterId: string | null; assisterName: string | null; scoredAt: string };
 type RotationGame = { number: number; teamAId: number; teamBId: number; outcome: 'TEAM_A_WIN' | 'TEAM_B_WIN' | 'DRAW'; winnerTeamId: number | null; playedAt: string; goals?: RotationGoal[]; score?: [number, number] };
 type RotationState = { status: 'ACTIVE' | 'ENDED'; activeTeamIds: number[]; waitingTeamIds: number[]; games: RotationGame[]; goalsToWin?: number; durationSeconds?: number; score?: [number, number]; goals?: RotationGoal[]; timerStartedAt?: string; timerPausedAt?: string | null; pausedRemainingMs?: number | null };
 type CommunityMatch = { id: string; title: string; teams: Team[]; winningTeamId: number | null; rotationState?: RotationState | null; createdAt: string; completedAt: string | null };
 type LeaderboardEntry = { memberId: string; name: string; memberCode?: string; wins: number; losses: number; draws?: number; matchesPlayed: number; winRate: number };
 type Community = { slug: string; name: string; createdAt: string };
-type CommunityPayload = { community: Community; members: Member[]; matches: CommunityMatch[]; leaderboard: LeaderboardEntry[]; tournaments: Tournament[]; access: { role: 'OWNER' | 'ADMIN' | 'VIEWER' } };
+type CommunityPayload = { community: Community; members: Member[]; guests?: CommunityGuest[]; matches: CommunityMatch[]; leaderboard: LeaderboardEntry[]; guestLeaderboard?: LeaderboardEntry[]; tournaments: Tournament[]; access: { role: 'OWNER' | 'ADMIN' | 'VIEWER' } };
 
 function memberLabel(member: { name: string; memberCode?: string }) {
   return member.memberCode ? `${member.name} · ${member.memberCode}` : member.name;
@@ -45,6 +46,8 @@ export default function App() {
 
   const [community, setCommunity] = useState<Community | null>(null);
   const [members, setMembers] = useState<Member[]>([]);
+  const [communityGuests, setCommunityGuests] = useState<CommunityGuest[]>([]);
+  const [guestLeaderboard, setGuestLeaderboard] = useState<LeaderboardEntry[]>([]);
   const [matches, setMatches] = useState<CommunityMatch[]>([]);
   const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
   const [tournaments, setTournaments] = useState<Tournament[]>([]);
@@ -68,6 +71,9 @@ export default function App() {
   const [ownerToken, setOwnerToken] = useState('');
   const [matchTitle, setMatchTitle] = useState('');
   const [selectedMemberIds, setSelectedMemberIds] = useState<string[]>([]);
+  const [selectedGuestIds, setSelectedGuestIds] = useState<string[]>([]);
+  const [oneMatchGuestNames, setOneMatchGuestNames] = useState('');
+  const [newGuestName, setNewGuestName] = useState('');
   const [playersPerTeam, setPlayersPerTeam] = useState(4);
   const [goalsToWin, setGoalsToWin] = useState(1);
   const [durationMinutes, setDurationMinutes] = useState(10);
@@ -180,6 +186,8 @@ export default function App() {
       });
       setCommunity(result.community);
       setMembers(result.members);
+      setCommunityGuests(result.guests || []);
+      setGuestLeaderboard(result.guestLeaderboard || []);
       setMatches(result.matches);
       setLeaderboard(result.leaderboard);
       setTournaments(result.tournaments || []);
@@ -435,20 +443,55 @@ export default function App() {
     setSelectedMemberIds((current) => current.includes(id) ? current.filter((value) => value !== id) : [...current, id]);
   }
 
+  function toggleGuest(id: string) {
+    setSelectedGuestIds((current) => current.includes(id) ? current.filter((value) => value !== id) : [...current, id]);
+  }
+
+  async function addSavedGuest() {
+    if (!community || !ownerToken || newGuestName.trim().length < 2) return;
+    setError(''); setLoading(true);
+    try {
+      await api<{ guest: CommunityGuest }>(`/api/communities/${community.slug}/guests`, {
+        method: 'POST', body: JSON.stringify({ name: newGuestName.trim(), ownerToken }),
+      });
+      setNewGuestName('');
+      await loadCommunity(community.slug);
+      setNotice('Saved guest added. They are not a community member.');
+    } catch (e) { setError(e instanceof Error ? e.message : 'Could not add guest.'); }
+    finally { setLoading(false); }
+  }
+
+  async function archiveSavedGuest(guest: CommunityGuest) {
+    if (!community || !ownerToken) return;
+    setError(''); setLoading(true);
+    try {
+      await api(`/api/communities/${community.slug}/guests/${guest.id}`, {
+        method: 'DELETE', body: JSON.stringify({ ownerToken }),
+      });
+      setSelectedGuestIds((current) => current.filter((id) => id !== guest.id));
+      await loadCommunity(community.slug);
+      setNotice(`${guest.name} was archived. Past match records are unchanged.`);
+    } catch (e) { setError(e instanceof Error ? e.message : 'Could not archive guest.'); }
+    finally { setLoading(false); }
+  }
+
   async function createCommunityMatch(event: FormEvent) {
     event.preventDefault();
     if (!community || !ownerToken) return;
     if (!currentMemberId) { setError('Your organiser player identity is missing. Rejoin this community before creating a match.'); return; }
-    const teamCount = Math.ceil(selectedMemberIds.length / playersPerTeam);
+    const oneMatchGuests = oneMatchGuestNames.split(/\\r?\\n/).map((name) => name.trim()).filter(Boolean);
+    const participantCount = selectedMemberIds.length + selectedGuestIds.length + oneMatchGuests.length;
+    const teamCount = Math.ceil(participantCount / playersPerTeam);
     if (teamCount < 2) { setError('Select enough players to create at least two teams.'); return; }
     setError(''); setLoading(true);
     try {
       const result = await api<{ match: CommunityMatch; resultToken: string }>(`/api/communities/${community.slug}/matches`, {
         method: 'POST',
-        body: JSON.stringify({ title: matchTitle, memberIds: selectedMemberIds, playersPerTeam, createdByMemberId: currentMemberId, ownerToken, goalsToWin, durationMinutes }),
+        body: JSON.stringify({ title: matchTitle, memberIds: selectedMemberIds, guestIds: selectedGuestIds, oneMatchGuests, playersPerTeam, createdByMemberId: currentMemberId, ownerToken, goalsToWin, durationMinutes }),
       });
       localStorage.setItem(`matchset-result:${result.match.id}`, result.resultToken);
       setMatchTitle('');
+      setSelectedGuestIds([]); setOneMatchGuestNames('');
       setGoalsToWin(1); setDurationMinutes(10);
       await loadCommunity(community.slug);
       setCommunityTab('matches');
@@ -797,11 +840,16 @@ export default function App() {
         <form className="community-form" onSubmit={createCommunityMatch}>
           <label className="field-label">MATCH NAME<input value={matchTitle} onChange={(e) => setMatchTitle(e.target.value)} placeholder="e.g. Saturday evening games" maxLength={80} required /></label>
           <div className="roster-heading"><span className="field-label">SELECT PLAYERS ({selectedMemberIds.length} SELECTED)</span><button type="button" className="text-button" onClick={() => setSelectedMemberIds(selectedMemberIds.length === members.length ? [] : members.map((member) => member.id))}>{selectedMemberIds.length === members.length ? 'Clear all' : 'Select all'}</button></div>
-          <div className="roster-select">{members.map((member) => <label className="roster-option" key={member.id}><input type="checkbox" checked={selectedMemberIds.includes(member.id)} onChange={() => toggleMember(member.id)} disabled={member.id === currentMemberId} /><span>{memberLabel(member)}</span></label>)}</div>
-          <div className="form-bottom"><label className="size-label">PLAYERS PER TEAM<select value={playersPerTeam} onChange={(e) => setPlayersPerTeam(Number(e.target.value))}>{Array.from({ length: 19 }, (_, i) => i + 2).map((n) => <option key={n} value={n}>{n} players</option>)}</select></label><span className="count">{Math.ceil(selectedMemberIds.length / playersPerTeam)} TEAMS</span></div>
+          <div className="roster-select">{members.map((member) => <label className="roster-option" key={member.id}><input type="checkbox" checked={selectedMemberIds.includes(member.id)} onChange={() => toggleMember(member.id)} disabled={member.id === currentMemberId} /><span>{memberLabel(member)}</span><small>MEMBER</small></label>)}</div>
+          <div className="roster-heading"><span className="field-label">SAVED GUESTS ({selectedGuestIds.length} SELECTED)</span></div>
+          {communityGuests.length > 0 ? <div className="roster-select">{communityGuests.map((guest) => <div className="roster-option" key={guest.id}><label><input type="checkbox" checked={selectedGuestIds.includes(guest.id)} onChange={() => toggleGuest(guest.id)} /><span>{guest.name}</span><small>GUEST</small></label><button type="button" className="text-button" onClick={() => void archiveSavedGuest(guest)}>Archive</button></div>)}</div> : <p className="hint">No saved guests yet.</p>}
+          <div className="form-bottom"><input value={newGuestName} onChange={(e) => setNewGuestName(e.target.value)} placeholder="Add reusable guest name" maxLength={40} /><button type="button" className="text-button" disabled={loading || newGuestName.trim().length < 2} onClick={() => void addSavedGuest()}>Save guest</button></div>
+          <label className="field-label">ONE-MATCH GUESTS (ONE NAME PER LINE)<textarea value={oneMatchGuestNames} onChange={(e) => setOneMatchGuestNames(e.target.value)} rows={3} placeholder={'Guest One\\nGuest Two'} /></label>
+          <p className="hint">One-match guests are used only in this match. Saved guests can be reused. Neither is added to the community roster or eligible for community roles or tournaments.</p>
+          <div className="form-bottom"><label className="size-label">PLAYERS PER TEAM<select value={playersPerTeam} onChange={(e) => setPlayersPerTeam(Number(e.target.value))}>{Array.from({ length: 19 }, (_, i) => i + 2).map((n) => <option key={n} value={n}>{n} players</option>)}</select></label><span className="count">{Math.ceil((selectedMemberIds.length + selectedGuestIds.length + oneMatchGuestNames.split(/\\r?\\n/).filter((name) => name.trim()).length) / playersPerTeam)} TEAMS</span></div>
           <div className="form-bottom"><label className="size-label">GOALS TO WIN<select value={goalsToWin} onChange={(e) => setGoalsToWin(Number(e.target.value))}>{[1, 2, 3, 4, 5].map((n) => <option key={n} value={n}>{n} goal{n === 1 ? '' : 's'}</option>)}</select></label><label className="size-label">TIME PER GAME<select value={durationMinutes} onChange={(e) => setDurationMinutes(Number(e.target.value))}>{[5, 10, 15, 20, 25, 30, 45, 60].map((n) => <option key={n} value={n}>{n} minutes</option>)}</select></label></div>
           <p className="hint">Teams are balanced automatically. Each rotation game ends at the goal target or when its timer expires. Every selected player is assigned exactly once.</p>
-          <button className="primary-btn submit-button" disabled={loading || Math.ceil(selectedMemberIds.length / playersPerTeam) < 2}>{loading ? 'Saving…' : 'Create teams'} <span>↗</span></button>
+          <button className="primary-btn submit-button" disabled={loading || Math.ceil((selectedMemberIds.length + selectedGuestIds.length + oneMatchGuestNames.split(/\\r?\\n/).filter((name) => name.trim()).length) / playersPerTeam) < 2}>{loading ? 'Saving…' : 'Create teams'} <span>↗</span></button>
         </form>
       </div>}
       {communityTab === 'overview' && <div className="community-columns">
