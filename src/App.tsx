@@ -349,7 +349,7 @@ export default function App() {
     }
   }
 
-  async function recordStandaloneOutcome(match: CommunityMatch, outcome: 'TEAM_A_WIN' | 'TEAM_B_WIN' | 'DRAW') {
+  async function recordStandaloneOutcome(_match: CommunityMatch, outcome: 'TEAM_A_WIN' | 'TEAM_B_WIN' | 'DRAW') {
     if (!session) return;
     const resultToken = localStorage.getItem(`matchset-result:${session.id}`) || '';
     if (!resultToken) { setError('Only the arrangement creator can record results.'); return; }
@@ -364,7 +364,7 @@ export default function App() {
     finally { setLoading(false); }
   }
 
-  async function undoStandaloneOutcome(match: CommunityMatch) {
+  async function undoStandaloneOutcome(_match: CommunityMatch) {
     if (!session) return;
     const resultToken = localStorage.getItem(`matchset-result:${session.id}`) || '';
     if (!resultToken) { setError('Only the arrangement creator can undo results.'); return; }
