@@ -1,7 +1,7 @@
 import type { Dispatch, SetStateAction } from 'react';
 
-type Player = { id: string; name: string; participantType?: 'MEMBER' | 'GUEST' };
-function playerLabel(player: Player) { return player.name + (player.participantType === 'GUEST' ? ` · Guest ${player.id.slice(0, 6)}` : ''); }
+type Player = { id: string; name: string; participantType?: 'MEMBER' | 'GUEST' | 'SESSION_PLAYER' };
+function playerLabel(player: Player) { return player.name + (player.participantType === 'GUEST' ? ` · Guest ${player.id.slice(0, 6)}` : player.participantType === 'SESSION_PLAYER' ? ` · Player ${player.id.slice(0, 6)}` : ''); }
 type Team = { id: number; players: Player[] };
 type Goal = { teamId: number; scorerId: string; scorerName: string; assisterId: string | null; assisterName: string | null; scoredAt: string };
 type Game = { number: number; teamAId: number; teamBId: number; outcome: 'TEAM_A_WIN' | 'TEAM_B_WIN' | 'DRAW'; winnerTeamId: number | null; playedAt: string; goals?: Goal[]; score?: [number, number] };
