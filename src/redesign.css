@@ -375,3 +375,79 @@ footer { color: var(--ms-faint); border-top-color: var(--ms-line); }
   .community-form .roster-heading .field-label { font-size: 10px; }
   .tournament-player-option { padding-inline: 9px; }
 }
+
+/* Matchday refresh: stronger editorial contrast, clearer action hierarchy, and a more tactile pitch-side feel. */
+:root {
+  --ms-canvas: #f4f4ee;
+  --ms-ink: #14231b;
+  --ms-ink-soft: #24372b;
+  --ms-muted: #647267;
+  --ms-line: #dfe4da;
+  --ms-line-strong: #c6d1c4;
+  --ms-accent: #b6f26a;
+  --ms-accent-strong: #5d8b2f;
+  --ms-accent-soft: #eef7df;
+  --ms-radius-md: 15px;
+  --ms-radius-lg: 22px;
+}
+.shell { max-width: 1440px; }
+.topbar { min-height: 76px; }
+.brand { font-size: 21px; letter-spacing: -1px; }
+.brand-mark { border-radius: 10px; }
+.top-note { color: #6b796e; }
+.home-dashboard { max-width: 1160px; margin-top: clamp(28px, 4vw, 48px); }
+.home-intro {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  padding: clamp(28px, 5vw, 52px);
+  border: 1px solid rgba(255,255,255,.08);
+  border-radius: 26px;
+  background-color: #14231b;
+  background-image:
+    radial-gradient(circle at 86% 51%, transparent 0 88px, rgba(182,242,106,.13) 89px 90px, transparent 91px 133px, rgba(182,242,106,.09) 134px 135px, transparent 136px),
+    linear-gradient(112deg, rgba(255,255,255,.025), transparent 55%);
+  box-shadow: 0 24px 64px rgba(20,35,27,.12);
+}
+.home-intro h1 { max-width: 780px; font-size: clamp(44px, 6vw, 72px); }
+.home-intro .intro { max-width: 510px; }
+.home-primary-actions { max-width: 900px; gap: 12px; }
+.home-action { border-radius: 15px; transition: transform .18s ease, background .18s ease, border-color .18s ease; }
+.home-action:focus-visible, .home-community-card:focus-visible, .home-tool-card:focus-visible { outline: 3px solid #7ead48; outline-offset: 3px; }
+.home-action-icon, .home-tool-icon { border-radius: 13px; }
+.home-action-primary { color: #132019; }
+.home-section { margin-top: 34px; }
+.home-section-heading { margin-bottom: 16px; }
+.home-section-heading h2 { font-size: 24px; }
+.home-community-card, .home-tool-card { min-height: 82px; border-radius: 15px; transition: transform .18s ease, border-color .18s ease, box-shadow .18s ease; }
+.home-community-card:hover, .home-tool-card:hover { transform: translateY(-2px); }
+.home-empty-state { min-height: 92px; border-style: solid; border-radius: 16px; background: rgba(255,255,255,.72); }
+.home-empty-icon { border-radius: 13px; }
+.community-heading { padding-bottom: 8px; border-bottom: 1px solid var(--ms-line); }
+.community-heading .page-title { max-width: 760px; }
+.community-stats > div { min-height: 90px; justify-content: center; position: relative; overflow: hidden; }
+.community-stats > div:first-child { border-color: #d4e5c3; background: linear-gradient(135deg, #f8fcf1, #fff 72%); }
+.community-tabs { padding-inline: 4px; }
+.community-tabs button { border-radius: 10px 10px 0 0; }
+.community-panel { box-shadow: 0 5px 22px rgba(20,38,25,.035); }
+.panel-heading { align-items: flex-start; }
+.panel-heading h2 { letter-spacing: -.045em; }
+.leader-row { min-height: 46px; }
+.leader-row:not(.leader-head):first-of-type { color: var(--ms-ink); }
+.history-match { box-shadow: 0 5px 22px rgba(20,38,25,.04); }
+.rotation-current { background: linear-gradient(145deg, #f2f8e9, #fbfcf9 72%); border-color: #d8e7c7; }
+.timer-panel { font-variant-numeric: tabular-nums; }
+.form-card, .account-panel, .account-status, .recovery-code-panel, .tournament-card { box-shadow: 0 8px 30px rgba(20,38,25,.045); }
+.primary-btn, .secondary-btn, .share-btn, .edit-btn, .record-win-btn, .lookup-button { transition: transform .16s ease, box-shadow .16s ease, background .16s ease; }
+.primary-btn:hover:not(:disabled), .secondary-btn:hover:not(:disabled), .record-win-btn:hover:not(:disabled) { transform: translateY(-1px); }
+button:disabled { cursor: not-allowed; }
+@media (max-width: 700px) {
+  .home-intro { background-position: center; border-radius: 21px; }
+  .home-intro h1 { max-width: 560px; }
+  .home-section { margin-top: 27px; }
+  .community-heading { border-bottom: 0; }
+  .community-stats > div { min-height: 76px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .home-action, .home-community-card, .home-tool-card, .primary-btn, .secondary-btn, .record-win-btn { transition: none; }
+}
